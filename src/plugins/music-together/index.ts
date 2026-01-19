@@ -134,8 +134,11 @@ export default createPlugin<
 
           this.queue?.setVideoList(videoList, false);
           this.queue?.syncQueueOwner();
+          const currentIndex = this.queue?.selectedIndex ?? 0;
           await this.connection.broadcast('SYNC_QUEUE', {
             videoList,
+            currentIndex,
+            currentVideoId: this.queue?.flatItems[currentIndex]?.videoId,
           });
 
           this.updateNext = event.detail.name === 'dataloaded';
@@ -250,9 +253,11 @@ export default createPlugin<
             );
 
             await this.queue?.addVideos(videoList, event.payload.index);
-            await this.connection?.broadcast('ADD_SONGS', {
-              ...event.payload,
-              videoList,
+            await this.connection?.broadcast(
+              'ADD_SONGS',
+              {
+                ...event.payload,
+                videoList,
               },
               event.after,
             );
@@ -322,8 +327,11 @@ export default createPlugin<
             break;
           }
           case 'SYNC_QUEUE': {
+            const currentIndex = this.queue?.selectedIndex ?? 0;
             await this.connection?.broadcast('SYNC_QUEUE', {
               videoList: this.queue?.videoList ?? [],
+              currentIndex,
+              currentVideoId: this.queue?.flatItems[currentIndex]?.videoId,
             });
             break;
           }
@@ -423,12 +431,14 @@ export default createPlugin<
             break;
           }
           case 'ADD_SONGS': {
-            await this.connection?.broadcast('ADD_SONGS', {
-              ...event.payload,
-              videoList: event.payload.videoList.map((it) => ({
-                ...it,
-                ownerId: it.ownerId ?? this.connection!.id,
-              })),
+            await this.connection?.broadcast(
+              'ADD_SONGS',
+              {
+                ...event.payload,
+                videoList: event.payload.videoList.map((it) => ({
+                  ...it,
+                  ownerId: it.ownerId ?? this.connection!.id,
+                })),
               },
               event.after,
             );
@@ -443,10 +453,15 @@ export default createPlugin<
             break;
           }
           case 'SYNC_PROGRESS': {
-            if (this.permission === 'host-only')
+            if (this.permission === 'host-only') {
               await this.connection?.broadcast('SYNC_QUEUE', undefined);
-            else
-              await this.connection?.broadcast('SYNC_PROGRESS', event.payload);
+            } else {
+              const currentIndex = this.queue?.selectedIndex ?? 0;
+              await this.connection?.broadcast('SYNC_PROGRESS', {
+                ...event.payload,
+                videoId: this.queue?.flatItems[currentIndex]?.videoId,
+              });
+            }
             break;
           }
         }
@@ -482,7 +497,6 @@ export default createPlugin<
               this.queue?.setIndex(afterevent.payload.index);
             }
 
-
             break;
           }
           case 'REMOVE_SONG': {
@@ -505,6 +519,19 @@ export default createPlugin<
           case 'SYNC_QUEUE': {
             if (Array.isArray(event.payload?.videoList)) {
               await this.queue?.setVideoList(event.payload.videoList);
+
+              const { currentVideoId, currentIndex } = event.payload;
+              if (currentVideoId) {
+                const targetIndex =
+                  this.queue?.videoList.findIndex(
+                    (v) => v.videoId === currentVideoId,
+                  ) ?? -1;
+                if (targetIndex !== -1) {
+                  this.queue?.setIndex(targetIndex);
+                }
+              } else if (typeof currentIndex === 'number') {
+                this.queue?.setIndex(currentIndex);
+              }
             }
             break;
           }
@@ -522,16 +549,41 @@ export default createPlugin<
             break;
           }
           case 'SYNC_PROGRESS': {
+            if (event.payload?.videoId) {
+              const nowIndex = this.queue?.selectedIndex ?? 0;
+              const currentVideoId = this.queue?.flatItems[nowIndex]?.videoId;
+
+              if (currentVideoId !== event.payload.videoId) {
+                const targetIndex =
+                  this.queue?.videoList.findIndex(
+                    (v) => v.videoId === event.payload!.videoId,
+                  ) ?? -1;
+
+                if (targetIndex !== -1) {
+                  this.queue?.setIndex(targetIndex);
+                } else {
+                  // Request full queue resync if song not found
+                  await this.connection?.broadcast('SYNC_QUEUE', undefined);
+                }
+              }
+            }
+
             if (typeof event.payload?.progress === 'number') {
               const currentTime = this.playerApi?.getCurrentTime() ?? 0;
               if (Math.abs(event.payload.progress - currentTime) > 3)
                 this.playerApi?.seekTo(event.payload.progress);
             }
+
             if (this.playerApi?.getPlayerState() !== event.payload?.state) {
               if (event.payload?.state === 2) this.playerApi?.pauseVideo();
               if (event.payload?.state === 1) this.playerApi?.playVideo();
             }
-            if (typeof event.payload?.index === 'number') {
+
+            // Fallback to index-based sync for backward compatibility
+            if (
+              !event.payload?.videoId &&
+              typeof event.payload?.index === 'number'
+            ) {
               const nowIndex = this.queue?.selectedIndex ?? 0;
 
               if (nowIndex !== event.payload.index) {
@@ -762,11 +814,13 @@ export default createPlugin<
       this.stateInterval = window.setInterval(() => {
         if (this.connection?.mode !== 'host') return;
         const index = this.queue?.selectedIndex ?? 0;
+        const videoId = this.queue?.flatItems[index]?.videoId;
 
         this.connection.broadcast('SYNC_PROGRESS', {
           progress: this.playerApi?.getCurrentTime(),
           state: this.playerApi?.getPlayerState(),
           index,
+          videoId,
         });
       }, 1000);
 

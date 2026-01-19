@@ -9,16 +9,18 @@ import delay from 'delay';
 import type { Permission, Profile, VideoData } from './types';
 
 export type ConnectionEventMap = {
-  CLEAR_QUEUE: {};
+  CLEAR_QUEUE: Record<string, never>;
   ADD_SONGS: { videoList: VideoData[]; index?: number };
   REMOVE_SONG: { index: number };
   MOVE_SONG: { fromIndex: number; toIndex: number };
   SET_INDEX: { index: number };
   IDENTIFY: { profile: Profile } | undefined;
   SYNC_PROFILE: { profiles: Record<string, Profile> } | undefined;
-  SYNC_QUEUE: { videoList: VideoData[] } | undefined;
+  SYNC_QUEUE:
+    | { videoList: VideoData[]; currentIndex?: number; currentVideoId?: string }
+    | undefined;
   SYNC_PROGRESS:
-    | { progress?: number; state?: number; index?: number }
+    | { progress?: number; state?: number; index?: number; videoId?: string }
     | undefined;
   PERMISSION: Permission | undefined;
   CONNECTION_CLOSED: null;
